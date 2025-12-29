@@ -1,6 +1,20 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Download, Plus, Trash2, Edit2, X, Save, FolderOpen, FileText, HelpCircle } from 'lucide-react';
 
+const storage = {
+  get(key) {
+    const v = localStorage.getItem(key);
+    return v ? JSON.parse(v) : null;
+  },
+  set(key, value) {
+    localStorage.setItem(key, JSON.stringify(value));
+  },
+  delete(key) {
+    localStorage.removeItem(key);
+  }
+};
+
+
 const WaterpoloShotmap = () => {
   const [matchInfo, setMatchInfo] = useState({ name: '', period: '1', id: null });
   const [roster, setRoster] = useState([]);
@@ -40,7 +54,7 @@ const WaterpoloShotmap = () => {
     let allShots = [];
     for (const matchId of selectedMatches) {
       try {
-        const matchData = await window.storage.get(`waterpolo_match_${matchId}`);
+        const matchData = await storage.get(`waterpolo_match_${matchId}`);
         if (matchData?.value) {
           const match = JSON.parse(matchData.value);
           if (match.shots) allShots = [...allShots, ...match.shots];
@@ -50,81 +64,101 @@ const WaterpoloShotmap = () => {
     setSeasonShots(allShots);
   };
 
-  const loadFromStorage = async () => {
-    try {
-      const rosterData = await window.storage.get('waterpolo_roster');
-      if (rosterData) setRoster(JSON.parse(rosterData.value));
-      const currentMatchData = await window.storage.get('waterpolo_current_match');
-      if (currentMatchData) {
-        const match = JSON.parse(currentMatchData.value);
-        setMatchInfo(match.info);
-        setShots(match.shots);
-      }
-      const matchListData = await window.storage.get('waterpolo_match_list');
-      if (matchListData) setSavedMatches(JSON.parse(matchListData.value));
-    } catch (error) { console.log('No saved data'); }
-    setLoading(false);
-  };
+  const loadFromStorage = () => {
+  const rosterData = storage.get('waterpolo_roster');
+  if (rosterData) setRoster(rosterData);
 
-  const saveToStorage = async () => {
-    try {
-      await window.storage.set('waterpolo_roster', JSON.stringify(roster));
-      await window.storage.set('waterpolo_current_match', JSON.stringify({ info: matchInfo, shots }));
-      if (matchInfo.id) {
-        await window.storage.set(`waterpolo_match_${matchInfo.id}`, JSON.stringify({ info: matchInfo, shots }));
-        const existing = savedMatches.findIndex(m => m.id === matchInfo.id);
-        if (existing >= 0) {
-          const updated = [...savedMatches];
-          updated[existing] = { ...updated[existing], shotCount: shots.length, date: new Date().toISOString() };
-          setSavedMatches(updated);
-          await window.storage.set('waterpolo_match_list', JSON.stringify(updated));
-        }
-      }
-    } catch (error) { console.error('Error saving:', error); }
-  };
+  const currentMatch = storage.get('waterpolo_current_match');
+  if (currentMatch) {
+    setMatchInfo(currentMatch.info);
+    setShots(currentMatch.shots || []);
+  }
 
-  const saveCurrentMatch = async () => {
-    if (!matchInfo.name) { setAlertMessage('Geef de wedstrijd eerst een naam!'); return false; }
-    const matchId = matchInfo.id || `match_${Date.now()}`;
-    const updatedMatchInfo = { ...matchInfo, id: matchId };
-    setMatchInfo(updatedMatchInfo);
-    try {
-      await window.storage.set(`waterpolo_match_${matchId}`, JSON.stringify({ info: updatedMatchInfo, shots }));
-      const existing = savedMatches.findIndex(m => m.id === matchId);
-      let updated = [...savedMatches];
-      const matchEntry = { id: matchId, name: matchInfo.name, date: new Date().toISOString(), shotCount: shots.length };
-      if (existing >= 0) updated[existing] = matchEntry; else updated.push(matchEntry);
-      setSavedMatches(updated);
-      await window.storage.set('waterpolo_match_list', JSON.stringify(updated));
-      setAlertMessage('Wedstrijd opgeslagen!');
-      return true;
-    } catch (error) { setAlertMessage('Er ging iets mis bij opslaan'); return false; }
-  };
+  const matchList = storage.get('waterpolo_match_list');
+  if (matchList) setSavedMatches(matchList);
 
-  const loadMatch = async (matchId) => {
-    try {
-      const matchData = await window.storage.get(`waterpolo_match_${matchId}`);
-      if (matchData?.value) {
-        const match = JSON.parse(matchData.value);
-        if (match.info && match.shots) {
-          setMatchInfo(match.info);
-          setShots(match.shots);
-          setShowMatchesDialog(false);
-        } else setAlertMessage('Wedstrijd data is ongeldig');
-      } else setAlertMessage('Kon wedstrijd niet vinden');
-    } catch (error) { setAlertMessage('Kon wedstrijd niet laden'); }
-  };
+  setLoading(false);
+};
 
-  const deleteMatch = async (matchId) => {
-    try {
-      try { await window.storage.delete(`waterpolo_match_${matchId}`); } catch (e) { console.log('Match not found'); }
-      const updated = savedMatches.filter(m => m.id !== matchId);
-      setSavedMatches(updated);
-      await window.storage.set('waterpolo_match_list', JSON.stringify(updated));
-      setDeleteConfirm(null);
-      setAlertMessage('Wedstrijd verwijderd!');
-    } catch (error) { setAlertMessage('Fout bij verwijderen'); }
-  };
+const saveToStorage = () => {
+  storage.set('waterpolo_roster', roster);
+  storage.set('waterpolo_current_match', { info: matchInfo, shots });
+
+  if (matchInfo.id) {
+    storage.set(`waterpolo_match_${matchInfo.id}`, { info: matchInfo, shots });
+
+    const updated = savedMatches.map(m =>
+      m.id === matchInfo.id
+        ? { ...m, shotCount: shots.length, date: new Date().toISOString() }
+        : m
+    );
+
+    storage.set('waterpolo_match_list', updated);
+    setSavedMatches(updated);
+  }
+};
+
+  const saveCurrentMatch = () => {
+  if (!matchInfo.name) {
+    setAlertMessage('Geef de wedstrijd eerst een naam!');
+    return;
+  }
+
+  const matchId = matchInfo.id || `match_${Date.now()}`;
+  const info = { ...matchInfo, id: matchId };
+
+  const matchData = { info, shots };
+
+  storage.set(`waterpolo_match_${matchId}`, matchData);
+
+  const existing = savedMatches.find(m => m.id === matchId);
+  let updated;
+
+  if (existing) {
+    updated = savedMatches.map(m =>
+      m.id === matchId
+        ? { ...m, name: info.name, shotCount: shots.length, date: new Date().toISOString() }
+        : m
+    );
+  } else {
+    updated = [
+      ...savedMatches,
+      { id: matchId, name: info.name, shotCount: shots.length, date: new Date().toISOString() }
+    ];
+  }
+
+  storage.set('waterpolo_match_list', updated);
+
+  setMatchInfo(info);
+  setSavedMatches(updated);
+  setAlertMessage('Wedstrijd opgeslagen!');
+};
+
+
+  const loadMatch = (matchId) => {
+  const match = storage.get(`waterpolo_match_${matchId}`);
+  if (!match) {
+    setAlertMessage('Kon wedstrijd niet vinden');
+    return;
+  }
+
+  setMatchInfo(match.info);
+  setShots(match.shots || []);
+  setShowMatchesDialog(false);
+};
+
+
+  const deleteMatch = (matchId) => {
+  storage.delete(`waterpolo_match_${matchId}`);
+
+  const updated = savedMatches.filter(m => m.id !== matchId);
+  storage.set('waterpolo_match_list', updated);
+
+  setSavedMatches(updated);
+  setDeleteConfirm(null);
+  setAlertMessage('Wedstrijd verwijderd!');
+};
+
 
   const startNewMatch = async () => {
     if (shots.length > 0 && matchInfo.name && window.confirm('Wil je de huidige wedstrijd opslaan?')) await saveCurrentMatch();
@@ -203,6 +237,9 @@ const WaterpoloShotmap = () => {
       return parse(b.time) - parse(a.time);
     });
   };
+  
+
+
 
   const exportCSV = () => {
     const headers = ['Wedstrijd', 'Periode', 'Zone', 'X', 'Y', 'Uitkomst', 'Speler', 'Cap#', 'Aanval', 'Tijd'];
@@ -349,23 +386,42 @@ const WaterpoloShotmap = () => {
   };
 
   const exportTeam = async () => {
-    const teamData = { roster, matches: [], exportDate: new Date().toISOString() };
-    for (const match of savedMatches) {
-      try {
-        const matchData = await window.storage.get(`waterpolo_match_${match.id}`);
-        if (matchData?.value) teamData.matches.push(JSON.parse(matchData.value));
-      } catch (error) { console.error('Error loading match:', match.id); }
-    }
-    setExportData(JSON.stringify(teamData, null, 2));
-    setShowExportDialog(true);
-  };
+  try {
+    const teamData = { 
+      roster, 
+      matches: [], 
+      exportDate: new Date().toISOString() 
+    };
 
-  const copyToClipboard = () => {
-    navigator.clipboard.writeText(exportData).then(() => {
-      setAlertMessage('Data gekopieerd! Plak het in een .json bestand.');
-      setShowExportDialog(false);
-    }).catch(() => setAlertMessage('Kon niet kopiëren. Selecteer en kopieer handmatig (Cmd/Ctrl+C)'));
-  };
+    // Voeg alle wedstrijden toe
+    for (const match of savedMatches) {
+      const matchData = storage.get(`waterpolo_match_${match.id}`);
+      if (matchData) teamData.matches.push(matchData);
+    }
+
+    // Zet om naar JSON
+    const json = JSON.stringify(teamData, null, 2);
+
+    // Maak Blob en download link
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `waterpolo_export_${new Date().toISOString().split('T')[0]}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+
+    setAlertMessage("Export geslaagd! Je JSON bestand is gedownload.");
+  } catch (error) {
+    console.error(error);
+    setAlertMessage("Export mislukt");
+  }
+};
+
+
 
   const importFromText = async () => {
     try {
@@ -373,12 +429,12 @@ const WaterpoloShotmap = () => {
       console.log('Starting import...', teamData);
       
       // Set roster
-      await window.storage.set('waterpolo_roster', JSON.stringify(teamData.roster || []));
+      await storage.set('waterpolo_roster', JSON.stringify(teamData.roster || []));
       
       // Import all matches
       const matchList = [];
       for (const match of (teamData.matches || [])) {
-        await window.storage.set(`waterpolo_match_${match.info.id}`, JSON.stringify(match));
+        await storage.set(`waterpolo_match_${match.info.id}`, JSON.stringify(match));
         matchList.push({ 
           id: match.info.id, 
           name: match.info.name, 
@@ -387,8 +443,8 @@ const WaterpoloShotmap = () => {
         });
       }
       
-      await window.storage.set('waterpolo_match_list', JSON.stringify(matchList));
-      await window.storage.set('waterpolo_current_match', JSON.stringify({ info: { name: '', period: '1', id: null }, shots: [] }));
+      await storage.set('waterpolo_match_list', JSON.stringify(matchList));
+      await storage.set('waterpolo_current_match', JSON.stringify({ info: { name: '', period: '1', id: null }, shots: [] }));
       
       setRoster(teamData.roster || []);
       setSavedMatches(matchList);
@@ -403,15 +459,15 @@ const WaterpoloShotmap = () => {
       setAlertMessage('Fout: ' + error.message);
     }
   };
-
+  
   const clearAllData = async () => {
     try {
       for (const match of savedMatches) {
-        try { await window.storage.delete(`waterpolo_match_${match.id}`); } catch (e) {}
+        try { await storage.delete(`waterpolo_match_${match.id}`); } catch (e) {}
       }
-      await window.storage.set('waterpolo_roster', JSON.stringify([]));
-      await window.storage.set('waterpolo_match_list', JSON.stringify([]));
-      await window.storage.set('waterpolo_current_match', JSON.stringify({ info: { name: '', period: '1', id: null }, shots: [] }));
+      await storage.set('waterpolo_roster', JSON.stringify([]));
+      await storage.set('waterpolo_match_list', JSON.stringify([]));
+      await storage.set('waterpolo_current_match', JSON.stringify({ info: { name: '', period: '1', id: null }, shots: [] }));
       setRoster([]); setSavedMatches([]); setMatchInfo({ name: '', period: '1', id: null }); setShots([]); setSeasonShots([]); setSelectedMatches([]);
       setShowClearConfirm(false);
       setAlertMessage('Alle data gewist! Je kunt nu een andere dataset importeren.');
